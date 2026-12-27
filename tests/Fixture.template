@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public sealed class Item {
+    public Capabilities Capabilities;
+    public string LocalId = "TestItem";
+    public (string Singular, string Plural)? DisplayName;
+    public Item(bool open = false) { Capabilities = new Capabilities(open); }
+}
+public sealed class LootTable { public List<int> Items = new List<int> { 1 }; }
+public sealed class OpenableCapability {
+    public bool Requirements = true;
+    public LootTable DropTable = new LootTable();
+    public List<int> AlwaysDrops = new List<int>();
+}
+public sealed class Capabilities {
+    private readonly OpenableCapability open;
+    public Capabilities(bool enabled) { if (enabled) open = new OpenableCapability(); }
+    public bool TryGet<T>(out T cap) where T : class { cap = open as T; return cap != null; }
+}
+public sealed class BankStack {
+    public Item Item; public int Quantity; public bool IsLocked;
+    public BankStack(Item item, int quantity, bool locked = false) { Item = item; Quantity = quantity; IsLocked = locked; }
+}
+public sealed class Inventory {
+    public List<BankStack> Stacks = new List<BankStack>();
+    public int StackCount => Stacks.Count;
+    public int GetQuantity(Item item) => Stacks.Where(s => s.Item == item).Sum(s => s.Quantity);
+}
+public sealed class OpenResult { public int Count; }
+public sealed class ItemOpening {
+    public Inventory Inventory; public int Calls; public bool Deny; public Item Drop;
+    public OpenResult OpenItem(Item item, int requested) {
+        Calls++;
+        if (Deny) return new OpenResult();
+        var stack = Inventory.Stacks.First(s => s.Item == item);
+        int amount = Math.Min(stack.Quantity, requested);
+        stack.Quantity -= amount;
+        if (Drop != null) {
+            Inventory.Stacks.Add(new BankStack(Drop, amount));
+            Drop = null;
+        }
+        return new OpenResult { Count = amount };
+    }
+}
+public sealed class BankEntity {
+    public Inventory Inventory = new Inventory();
+    public ItemOpening ItemOpening;
+    public BankEntity() { ItemOpening = new ItemOpening {Inventory = Inventory}; }
+}
+public sealed class Entity {
+    public string LocalId; public string Id => "MelvorBase:" + LocalId;
+    public bool Unlocked = true;
+    public Entity(string id) { LocalId = id; }
+}
+public sealed record ItemsOpenedTrigger(Item Item, int? MinCount, int? MaxCount);
+public sealed record Currency(string LocalId);
+public sealed record ItemCost(Item Item, int Quantity);
+public sealed record CurrencyCost(Currency Currency, long Quantity);
+public sealed class Ingredients {
+    public List<ItemCost> Items = new();
+    public List<CurrencyCost> Currencies = new();
+}
+public sealed class Purchase {
+    public bool Requirements = true, DisplayRequirements = true, AllowBulkPurchase = true;
+    public int DefaultBuyLimit;
+    public Ingredients Provides = new(), Costs = new();
+}
+public enum InventoryWalletTransactionResult { Success, Unavailable }
+public sealed class ShopComponent {
+    public Dictionary<Item, List<Purchase>> PurchaseableItems = new();
+    public int LastBatches;
+    public bool IsPurchased(Purchase _) => false;
+    public int CapPurchaseQuantity(Purchase _, int count) => count;
+    public InventoryWalletTransactionResult ProcessPurchase(Purchase _, int count) {
+        LastBatches = count;
+        return InventoryWalletTransactionResult.Success;
+    }
+}
+public sealed class ShopEntity { public ShopComponent Shop = new(); }
+public static class ModClock { public static DateTime UtcNow => DateTime.UtcNow; }
+public static class PerfMonitor { public static void Mark(string stage) { } }
+public static class AutomationBudget {
+    public static string CurrentSkill => null;
+    public static IDisposable Enter(string skill, long reserve) => new Holder();
+    private sealed class Holder : IDisposable { public void Dispose() {} }
+}
+
+public sealed class Cache {
+    public (DateTime At, string Name, int Count) LastContainerOpened;
+    public Dictionary<Item,int> OpenableStockToHold = new();
+    public Currency GoldCurrency = new("GoldPieces");
+    public object CombatProgress;
+    public int LastOpenableBankSig = int.MinValue; public bool LastOpenableKeepOne;
+    public List<Item> ReusableItemList = new List<Item>();
+    public Dictionary<Item,List<Item>> OpenablesByOutput = new Dictionary<Item,List<Item>>();
+    public List<Entity> SkillEntities = new List<Entity>();
+    public HashSet<Item> ProtectedGearItems = new HashSet<Item>();
+    public string CachedFocusSummary = "Saved plan";
+    public Dictionary<string, FocusSupplyRequest> CachedFocusOverrides = new Dictionary<string, FocusSupplyRequest>();
+}
+public sealed class AutoContext {
+    public Cache Cache = new Cache();
+    public BankEntity Bank = new BankEntity();
+    public ShopEntity Shop = new();
+    public long Balance, Floor, ReservedUpgradeGold;
+    public long GetSpendableGold() => Math.Max(0, Balance - Math.Max(Floor, ReservedUpgradeGold));
+    public long GetCurrencyCount(Currency _) => Balance;
+    public bool IsBankItemLocked(Item item) => Bank.Inventory.Stacks.Any(stack => stack.Item == item && stack.IsLocked);
+    public bool KeepOneInBank = true; public bool AutoOpenOpenables = true; public bool ReadOnly;
+    public static bool AreMet(bool flag) => flag;
+    public bool IsEntityUnlocked(Entity e) => e.Unlocked;
+    public int GetSpendableItemCount(Item item) =>
+        Bank.Inventory.Stacks.Any(stack => stack.Item == item && stack.IsLocked) ? 0 : GetUsableItemCount(item);
+    // BANKMETHODS
+}
+public sealed class FocusSupplyRequest { public bool IsQuestWork; }
+public sealed class Settings { public bool FocusShopUpgrades; public string FocusSkillId; }
+public static class AutomationConfigStore {
+    public static bool HasManualTarget(string id) => false;
+    public static bool CanHelp(string id) => true;
+    public static bool IsSkillEnabled(string id) => true;
+}
+public static class Melvor2MultiSkill {
+    public static class ModLogger { public static void Error(string msg) { throw new Exception(msg); } }
+}
+public static class FocusSupplyPlanner {
+    public static int Calls;
+    public static void BuildPlan(AutoContext ctx, string focus, bool shop, Func<string,bool> enabled, out string summary,
+        out Dictionary<string, FocusSupplyRequest> overrides, out long gp, out string name, Func<string,bool> canAssign) {
+        Calls++; summary = "Active plan"; gp = 0; name = "";
+        overrides = new Dictionary<string, FocusSupplyRequest>();
+    }
+}
+public static class CombatFocusAutomation {
+    public static void ClearManagedPrayers(object combat) { }
+    public static HashSet<string> CombatIdsSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "Attack", "Hitpoints", "MelvorBase:Attack", "MelvorBase:Hitpoints"
+    };
+}
+public sealed class GearCap { public bool Requirements = true; }
+public static class ExtractedPolicy {
+    private static void PublishReserves(object cache) { }
+    public static string Preview(bool executeActions, Settings settings, AutoContext planCtx, bool planSupport = false) {
+        var cache=planCtx.Cache; string _focusSummary = "";
+        bool hasQuestFocus = false;
+        bool shopFocus = settings.FocusShopUpgrades;
+        // PREVIEW
+        return _focusSummary;
+    }
+    private static Func<string,bool> _currentCanAssignSkill;
+    private static readonly HashSet<string> CombatIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {"Attack","Hitpoints"};
+    public static bool Supply(AutoContext ctx, Func<string,bool> isSkillEnabled, Func<string,bool> canAssignSkill, string candidate) {
+        // SUPPLY
+        return _currentCanAssignSkill?.Invoke(candidate) ?? true;
+    }
+    public static string Combat(AutoContext ctx, List<Entity> combatSkillEntities, Func<string,bool> isEnabled, FocusSupplyRequest focusSupplyReq) {
+        var perSkillStatus = new Dictionary<string,string>();
+        // COMBAT
+        return "Eligible";
+    }
+    public static int Gear(AutoContext ctx, Item item, bool equipped, bool unlocked) {
+        bool IsItemEquippedAnywhere(Item i) => equipped;
+        bool isEquip=true, isToolbelt=false;
+        var eqCap=new GearCap { Requirements=unlocked }; var tbCap=new GearCap();
+        // GEAR
+        return reserve;
+    }
+}
+public static class ReviewTests {
+    static int failures, count;
+    static void Check(string label, bool result) {
+        count++; if (!result) failures++;
+        Console.WriteLine((result ? "PASS " : "FAIL ") + label);
+    }
+    public static int Run() {
+        var target = new Item(); var box = new Item(true);
+        AutoContext C(int n, bool locked=false) {
+            var ctx = new AutoContext();
+            ctx.Bank.Inventory.Stacks.Add(new BankStack(box,n,locked));
+            ctx.Cache.OpenablesByOutput[target] = new List<Item>{box};
+            return ctx;
+        }
+        var c=C(100); c.AutoOpenOpenables=false;
+        Check("Targeted opening obeys Auto-Open off", !c.TryOpenContainersFor(target) && c.Bank.ItemOpening.Calls == 0);
+        c=C(100); c.AutoOpenOpenables=false; c.OpenAllOpenablesKeepOne();
+        Check("Bulk opening obeys Auto-Open off", c.Bank.ItemOpening.Calls == 0);
+        c=C(100,true); c.TryOpenContainersFor(box);
+        Check("Direct opening skips a locked stack", c.Bank.ItemOpening.Calls == 0);
+        c=C(100,true); c.TryOpenContainersFor(target);
+        Check("Ingredient lookup skips a locked container", c.Bank.ItemOpening.Calls == 0);
+        c=C(100,true); c.OpenAllOpenablesKeepOne();
+        Check("Bulk opening skips a locked stack", c.Bank.ItemOpening.Calls == 0);
+        c.Bank.Inventory.Stacks[0].IsLocked=false; c.OpenAllOpenablesKeepOne();
+        Check("Unlocking a stack resumes opening without a quantity change", c.GetItemCount(box) == 1);
+        c=C(603); c.OpenAllOpenablesKeepOne();
+        Check("One bulk pass requests at most 250 from a stack", c.GetItemCount(box)==353);
+        for(int i=0;i<4;i++) c.OpenAllOpenablesKeepOne();
+        Check("An otherwise idle bank drains 603 to the retained copy", c.GetItemCount(box)==1 && c.Bank.ItemOpening.Calls==3);
+        c=C(7);
+        var heldBox = c.Bank.Inventory.Stacks[0].Item;
+        c.Cache.OpenableStockToHold[heldBox] = 10;
+        c.OpenAllOpenablesKeepOne();
+        Check("ordinary auto-open saves a partial mastery batch", c.GetItemCount(heldBox) == 7);
+        Check("partial batches do not fire the native open event", !c.TryOpenMasteryBatch(new(heldBox,10,10)));
+        c.Bank.Inventory.Stacks[0].Quantity = 14;
+        Check("mastery opens its exact batch even when the stock is held",
+            c.TryOpenMasteryBatch(new(heldBox,10,10)) && c.GetItemCount(heldBox) == 4);
+        c=C(10);
+        heldBox = c.Bank.Inventory.Stacks[0].Item;
+        Check("opening keeps the final copy with Keep 1 enabled", !c.TryOpenMasteryBatch(new(heldBox,10,10)));
+        c.KeepOneInBank=false;
+        Check("the exact batch can use the final copy when Keep 1 is off", c.TryOpenMasteryBatch(new(heldBox,10,10)));
+        c=C(11,true);
+        heldBox = c.Bank.Inventory.Stacks[0].Item;
+        Check("mastery opening respects a bank lock", !c.TryOpenMasteryBatch(new(heldBox,10,10)));
+        c=C(5);
+        heldBox = c.Bank.Inventory.Stacks[0].Item;
+        Check("a bank stock request does not open the requested container",
+            !c.TryOpenContainersFor(heldBox, includeTarget:false) && c.GetItemCount(heldBox) == 5);
+        c=C(3); c.KeepOneInBank=false; c.OpenAllOpenablesKeepOne();
+        Check("Keep 1 off allows the last unlocked container to open", c.GetItemCount(box)==0);
+        c=C(15); c.ReadOnly=true; c.OpenAllOpenablesKeepOne();
+        Check("Dry run refuses bulk opening", c.Bank.ItemOpening.Calls == 0);
+        Check("Dry run refuses a targeted ingredient opening", !c.TryOpenContainersFor(target) && c.Bank.ItemOpening.Calls == 0);
+        Check("Dry run refuses an exact mastery opening", !c.TryOpenMasteryBatch(new(box,10,10)) && c.Bank.ItemOpening.Calls == 0);
+        c=C(3); c.Bank.ItemOpening.Deny=true;
+        Check("An unsuccessful targeted opening reports failure", !c.TryOpenContainersFor(target));
+        c=C(20); var inner=new Item(true); c.Bank.ItemOpening.Drop=inner;
+        c.OpenAllOpenablesKeepOne(); c.OpenAllOpenablesKeepOne();
+        Check("A container awarded by another container is processed on the next pass", c.GetItemCount(inner)==1);
+        c=C(1); c.TryOpenContainersFor(target);
+        Check("Targeted opening respects the last copy", c.Bank.ItemOpening.Calls==0);
+        c=C(10); c.Bank.Inventory.Stacks.Add(new BankStack(box,4,true)); c.TryOpenContainersFor(target);
+        Check("A locked sibling stack prevents an item-wide debit", c.Bank.ItemOpening.Calls==0);
+        c=new AutoContext(); var settings=new Settings{ FocusShopUpgrades=true };
+        FocusSupplyPlanner.Calls=0; ExtractedPolicy.Preview(false,settings,c);
+        Check("Read-only shop preview never invokes the purchasing planner", FocusSupplyPlanner.Calls==0);
+        FocusSupplyPlanner.Calls=0; settings.FocusShopUpgrades=false; settings.FocusSkillId="MelvorBase:Smithing";
+        ExtractedPolicy.Preview(false,settings,c);
+        Check("Read-only skill preview never invokes the supply planner", FocusSupplyPlanner.Calls==0);
+        FocusSupplyPlanner.Calls=0; ExtractedPolicy.Preview(true,settings,c);
+        Check("An active tick still invokes the planner", FocusSupplyPlanner.Calls==1);
+        FocusSupplyPlanner.Calls=0; settings.FocusSkillId=null; ExtractedPolicy.Preview(true,settings,c);
+        Check("Idle settings skip the active planner", FocusSupplyPlanner.Calls==0);
+        ExtractedPolicy.Preview(true, settings, c, planSupport: true);
+        Check("Sustenance can plan when no skill is focused", FocusSupplyPlanner.Calls==1);
+        var hp=new Entity("Hitpoints"); var att=new Entity("Attack"); c.Cache.SkillEntities.AddRange(new[]{hp,att});
+        var off=new Func<string,bool>(id=>false); var hpOnly=new Func<string,bool>(id=>id==hp.Id);
+        var permit=new Func<string,bool>(id=>true); var req=new FocusSupplyRequest();
+        Check("A supply request cannot select combat with all combat switches off", !ExtractedPolicy.Supply(c,off,permit,att.Id));
+        Check("Non-combat helpers remain available with combat off", ExtractedPolicy.Supply(c,off,permit,"MelvorBase:Mining"));
+        Check("A manual pin remains excluded", !ExtractedPolicy.Supply(c,hpOnly,id=>false,att.Id));
+        Check("Hitpoints alone cannot authorize combat supply", !ExtractedPolicy.Supply(c,hpOnly,permit,att.Id));
+        var primary = new Func<string,bool>(id => id == att.Id);
+        Check("A primary combat opt-in permits combat supply", ExtractedPolicy.Supply(c,primary,permit,att.Id));
+        Check("A stale combat request at dispatch cannot start a fight", ExtractedPolicy.Combat(c,c.Cache.SkillEntities,off,req)!="Eligible");
+        Check("Hitpoints alone cannot enter combat dispatch", ExtractedPolicy.Combat(c,c.Cache.SkillEntities,hpOnly,req)!="Eligible");
+        Check("Explicit combat still reaches normal dispatch", ExtractedPolicy.Combat(c,c.Cache.SkillEntities,primary,req)=="Eligible");
+        att.Unlocked=false;
+        Check("A locked skill's saved switch cannot enable combat supply", !ExtractedPolicy.Supply(c,primary,permit,att.Id));
+        Check("Locked combat opt-in cannot authorize fight dispatch", ExtractedPolicy.Combat(c,c.Cache.SkillEntities,primary,req)!="Eligible");
+        c=new AutoContext(); c.KeepOneInBank=false;
+        Check("Extra Gear reserves an unequipped last copy with Keep 1 off", ExtractedPolicy.Gear(c,box,false,true)==1);
+        Check("With another copy equipped, extra bank gear can be sold", ExtractedPolicy.Gear(c,box,true,true)==0);
+        Check("A future unlock retains its gear", ExtractedPolicy.Gear(c,box,false,false)==1);
+        c.Cache.ProtectedGearItems.Add(box);
+        Check("Gear selected for loadout protection retains one bank copy", ExtractedPolicy.Gear(c,box,true,true)==1);
+        c.KeepOneInBank=true;
+        Check("Keep 1 reserves a bank copy even when equipped", ExtractedPolicy.Gear(c,box,true,true)==1);
+        var shopItem = new Item();
+        c = new AutoContext();
+        var offer = new Purchase();
+        offer.Provides.Items.Add(new(shopItem, 2));
+        offer.Costs.Currencies.Add(new(c.Cache.GoldCurrency, 5));
+        offer.Costs.Currencies.Add(new(c.Cache.GoldCurrency, 5));
+        c.Shop.Shop.PurchaseableItems.Add(shopItem, new() { offer });
+        c.Balance = 350; c.Floor = 250; c.ReservedUpgradeGold = 300;
+        Check("shop purchase aggregates duplicate GP costs and observes the upgrade hold",
+            c.TryBuyShopItem(shopItem, 6) && c.Shop.Shop.LastBatches == 1);
+        c.Balance = 300; c.Shop.Shop.LastBatches = 0;
+        Check("shop purchase blocks ordinary GP spending at the protected balance",
+            !c.TryBuyShopItem(shopItem, 2) && c.Shop.Shop.LastBatches == 0);
+        c.Balance = 10000;
+        Check("shop purchase rounds up only the number of packs needed",
+            c.TryBuyShopItem(shopItem, 3) && c.Shop.Shop.LastBatches == 2);
+        c.Bank.Inventory.Stacks.Add(new BankStack(shopItem, 2, locked:true));
+        Check("a locked ingredient is not purchased into its protected stack", !c.TryBuyShopItem(shopItem, 1));
+        c.Bank.Inventory.Stacks.Clear();
+        Check("an item with no shop listing cannot be bought", !c.TryBuyShopItem(target, 3));
+        c.ReadOnly = true;
+        Check("Dry run cannot buy a stocked and affordable ingredient", !c.TryBuyShopItem(shopItem, 3));
+        Console.WriteLine($"TOTAL {count-failures}/{count} passed"); return failures;
+    }
+}

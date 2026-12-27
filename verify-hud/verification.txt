@@ -1,0 +1,113 @@
+PASS | Geist Mono loads as a scalable monospaced Godot font
+PASS | settings switches use the custom icon
+PASS | native currency data keeps the Prayer icon and zero balance visible
+PASS | empty Prayer Points have a danger color
+PASS | Prayer Points update the balance and its state color
+PASS | Settings › Wallet rows are rolling counters that show each live balance
+PASS | Hitpoints show current and maximum health alongside a heart icon
+PASS | live HP changes run through three distinct health colors
+PASS | 100% DPI menu fits entirely inside the stretched game viewport
+PASS | the merged Skills and dedicated Focus and Combat destinations use the navigation
+PASS | native skill cards traverse the real view builder
+PASS | the skill card shows the saved cycle as text only
+PASS | Hitpoints has the red outline and no independent action buttons
+PASS | the live-health bar sits directly above the Hitpoints XP bar
+PASS | both health and XP interpolate to their new values
+PASS | 150% display DPI is applied over the existing game canvas scale
+PASS | a non-combat skill reads the real native level and earned XP
+PASS | level-up resets the existing XP bar to the next level
+PASS | at the native cap the XP bar stays full
+PASS | the longest XP line (level 119, millions) uses 4 digits, fits the card at 100%, and the tooltip has the full number
+PASS | the native tooltip uses within-level XP while leaving its ring unchanged
+PASS | the tooltip text hook honors the native teardown guard
+PASS | warm panels and cyan XP meters use the game-inspired palette
+PASS | compact skill icons replace the skill search and filter
+PASS | the skill icon bar sits above the scrolling list, so it stays put while scrolling
+PASS | the search bar, Enable all and Disable all are gone
+PASS | the pin panel starts hidden as a sibling of the menu
+PASS | pinning two skills shows both, including Hitpoints
+PASS | the pins dock outside the expanded menu at 100 percent
+PASS | a pinned card's XP updates between full refreshes (the 4-times-a-second path)
+PASS | a native drag detaches Mining while Hitpoints keeps its location
+PASS | the detached skill can move to a different area of the game
+PASS | a pinned card that lands on another pin slides clear of it (touching is fine)
+PASS | three pins dropped on the same spot end up side by side, none overlapping, all on screen (100%)
+PASS | pin choices and position are saved
+PASS | the pinned skills stay visible outside the collapsed menu at 150 percent
+PASS | the individually placed card stays in bounds after DPI scaling
+PASS | three pins dropped on the same spot end up side by side, none overlapping, all on screen (150%)
+PASS | unpin from the tray updates the card's pin icon immediately
+PASS | unpinning the last skill hides the tray
+PASS | Focus has a soft gold color distinct from enabled
+PASS | no skill card has its own Gear toggle; combat gear is one Combat-menu setting for the training skill
+PASS | the Combat menu has a Best gear switch (on by default) that turns combat gear handling off and on
+PASS | the visible action buttons have equal widths
+PASS | helper assignment has its own visible accent
+PASS | each skill shows an action bar while idle and hides no row on stop
+PASS | skill order follows combat, passive and skilling groups in Melvor
+PASS | Details explains the current state and next helper assignment
+PASS | recent decisions are visible inside Details
+PASS | Details contains the single three-option cycle picker, with helpers locked
+PASS | combat Details has no skill cycle picker
+PASS | a native wheel event eases smoothly through the mod menu
+PASS | the full idle reason remains readable from a compact status
+PASS | statuses and idle progress leave every skill card fixed
+PASS | status refresh leaves scroll position undisturbed
+PASS | a skill card keeps its height when a line or meter inside it disappears
+ANCHOR before 365 unanchored 405 | anchored 365 -> 365 -> 365; scroll 360
+PASS | a card above the view changing height no longer moves what the person is reading (scroll anchoring)
+PASS | a deliberate jump is never undone by scroll anchoring
+PASS | reduced motion keeps wheel scrolling immediate
+PASS | Back to skills restores the previous scroll position after layout
+PASS | a skill icon scrolls smoothly to that skill's card
+PASS | Focus has its own destination
+PASS | Focus displays reserved upgrade funds with progress
+PASS | focus and passive upkeep show separate live assignment cards
+PASS | the empty-section placeholders hide while assignments exist
+PASS | queued Mining shows the actual focus material and waits to start
+PASS | focus assignments expose a native skill navigation shortcut
+PASS | using the Focus toggle shows the read-only preview and updates the global indicator
+PASS | the preview plan keeps its own reserves and never changes the live plan
+PASS | the header exits Dry run and returns to the previous Auto mode
+PASS | quest preview appears only when a quest is selected
+PASS | Combat has training, forecast, Healing, Supplies and Prayer sections
+PASS | Supplies has the opt-in switch that lets a non-focused combat skill borrow helpers
+PASS | Settings opens with Mod health: the version, the game build and anything turned off
+PASS | Dry run moved from Focus to Settings
+PASS | Independent controls contains no healing controls
+PASS | Healing holds the switch, skill permission and threshold; Supplies holds restock and the saved stock target
+PASS | the relocated food target still updates the actual automation setting
+PASS | the idle Combat forecast has no stale supply warning
+PASS | Passives opens Farming with Ranching one tap away
+PASS | the harvest countdown keeps one width and height from 9s to 23h 59m (100%)
+PASS | the harvest countdown keeps one width and height from 9s to 23h 59m (150%)
+PASS | Ranching appears with its own controls
+PASS | Ranching shows native maintenance counts and named repair blockers
+PASS | wear-triggered repair is available and a zero threshold cannot be selected
+PASS | Farming can independently ask helpers to source seeds
+PASS | the Combat switch names automatic burial explicitly
+PASS | Ranching has larger sliders and an independent GP toggle
+PASS | 150% DPI combat menu fits entirely inside the same game viewport
+PASS | Spending shows the correct headroom, floor, reserve and per-skill debits
+PASS | copyable diagnostics include live spending and recent decisions
+PASS | an affordable Dry run shows the upgrade while leaving the real wallet unchanged
+PASS | Dry run keeps the simulated item and GP reservations separate
+PASS | Dry run disables standalone ingredient purchases
+PASS | bank loadout eligibility uses only unreserved stock and keeps one consumable
+PASS | bank loadout eligibility rejects native locked equipment
+PASS | the last unreserved consumable stays in the bank
+PASS | a disabled direct seed source falls back to Woodcutting and tracks Potato Seed from Bird Nests
+PASS | the seed planner respects Auto-open off and keeps combat off
+PASS | native dropdown panels start an opening transition
+PASS | dropdown contents ease to full opacity
+PASS | reduced motion skips dropdown animation
+PASS | the first value appears at once
+PASS | GP, HP and Prayer counters roll to new values
+PASS | Reduce animations shows the new value at once
+PASS | inline progress uses the native interpolating bar
+TIMER_TEXT samples 65; distinct 11; first 0 last 1
+PASS | the time beside a running bar counts up in tenths with the bar, never skipping back
+TIMER_RENDER frames 65; distinct values 64; displayed 21.16/80.00
+PASS | native Running progress interpolates through rendered frames
+PASS | native bar holds when the action pauses
+TOTAL 109/109 HUD checks passed

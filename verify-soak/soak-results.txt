@@ -1,0 +1,5 @@
+Soak benchmark summary (simulated 1 hour headless run, v1.0.0):
+SOAK PropagateTick() interval=16.67ms, clock=simulated
+SOAK start heap=178.5MB passes=14400 ticksPerPass=15
+SOAK t=1.00h avg=0.147ms p50=0.030ms p99=0.10ms max=36.8ms slow(>=8ms)=1 heap=179.3MB (+0.72MB) switches=0 equipChanges=1 plans=0
+SOAK done

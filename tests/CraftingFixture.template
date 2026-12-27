@@ -1,0 +1,469 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public interface INamespacedDataClass<T> {}
+public interface ICraftingRecipe {}
+public interface ICategorizedRecipe<T> : ICraftingRecipe {}
+public interface IActiveCraftingRecipe { RecipeStats Stats { get; } }
+public interface IActiveCategorizedRecipe : IActiveCraftingRecipe {}
+public interface IActiveCraftingRecipeCategory {}
+public class RecipeCategory : INamespacedDataClass<RecipeCategory> {}
+public sealed class ActiveCategory : IActiveCraftingRecipeCategory {}
+public sealed class Recipe : ICategorizedRecipe<RecipeCategory>, INamespacedDataClass<Recipe> {}
+public sealed record Item(string Name);
+public sealed record ItemCost(Item Item, int Quantity);
+public sealed record RecipeIngredients(params ItemCost[] Costs);
+public sealed record Node<T>(T Value);
+public sealed class RecipeStats
+{
+    public Node<double> Interval { get; } = new(3.0);
+    public Node<int> Steps { get; init; } = new(1);
+    public ItemCosts ItemCost { get; init; } = new();
+}
+public sealed class ItemCosts { public List<Node<ItemCost>> Values { get; } = new(); }
+public sealed class RecipeHealth
+{
+    public Node<int> Maximum { get; }
+    public int Current { get; set; }
+    public bool IsDead => Current <= 0;
+    public RecipeHealth(int steps) { Maximum = new(steps); Current = steps; }
+}
+public class ActiveRecipe : IActiveCategorizedRecipe
+{
+    public RecipeStats Stats { get; init; } = new();
+    public RecipeIngredients? Ingredients { get; init; }
+}
+public sealed class ActiveArtisanRecipe : ActiveRecipe
+{
+    public RecipeHealth Health { get; }
+    public ActiveArtisanRecipe(int steps) { Health = new(steps); Stats = new() { Steps = new(steps) }; }
+}
+public sealed class Skill { public string Id { get; } = "MelvorBase:Crafting"; }
+public sealed class TestTimer { public bool IsRunning { get; set; } public double Progress { get; set; } }
+public class ActionComponent
+{
+    public Skill? Entity { get; } = new();
+    public bool QueueStop { get; protected set; }
+    public bool IsStarted { get; protected set; }
+    public TestTimer ActionTimer { get; } = new();
+    protected bool performing;
+    public virtual void QueueOrTryStop() { if (performing) QueueStop = true; else Stop(); }
+    public virtual void Stop() { IsStarted = false; QueueStop = false; ActionTimer.IsRunning = false; }
+}
+public sealed class CraftingRecipeCreatedEventArgs<T>(T recipe) : EventArgs { public T Recipe { get; } = recipe; }
+
+public class CraftingActionComponent<TRecipe, TActive>(Dictionary<Item, int> stock) : ActionComponent
+    where TRecipe : class, ICraftingRecipe, INamespacedDataClass<TRecipe>
+    where TActive : class, IActiveCraftingRecipe
+{
+    public TActive? SelectedRecipe { get; protected set; }
+    public TActive? CreatingRecipe { get; private set; }
+    public event EventHandler<CraftingRecipeCreatedEventArgs<TActive>>? RecipeCreated;
+    public event EventHandler? CreatingRecipeChanged;
+    public int Products { get; private set; }
+
+    public bool CanCreateRecipe(TActive recipe) => CostOf(recipe).All(cost => stock.GetValueOrDefault(cost.Key) >= cost.Sum(c => c.Quantity));
+    private static IEnumerable<IGrouping<Item, ItemCost>> CostOf(TActive recipe) =>
+        recipe.Stats.ItemCost.Values.Select(node => node.Value).GroupBy(cost => cost.Item);
+
+    public override void Stop()
+    {
+        base.Stop();
+        SetCreatingRecipe(null);
+    }
+
+    protected void SetCreatingRecipe(TActive? recipe)
+    {
+        if (ReferenceEquals(recipe, CreatingRecipe)) return;
+        CreatingRecipe = recipe;
+        CreatingRecipeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void StartCreating()
+    {
+        if (SelectedRecipe == null || !CanCreateRecipe(SelectedRecipe)) return;
+        IsStarted = true;
+        SetCreatingRecipe(SelectedRecipe);
+        ActionTimer.IsRunning = true;
+        ActionTimer.Progress = 0.6;
+    }
+
+    public void FinishStep(bool skip = false)
+    {
+        if (!IsStarted || CreatingRecipe is not { } recipe) return;
+        performing = true;
+        if (!CanCreateRecipe(recipe)) { Stop(); performing = false; return; }
+        var health = (recipe as ActiveArtisanRecipe)?.Health;
+        if (health != null) health.Current -= skip ? 2 : 1;
+        if (health == null || health.IsDead)
+        {
+            if (health != null) health.Current = health.Maximum.Value;
+            foreach (var cost in CostOf(recipe))
+                stock[cost.Key] -= cost.Sum(c => c.Quantity);
+            Products++;
+            RecipeCreated?.Invoke(this, new(recipe));
+            if (!CanCreateRecipe(recipe)) Stop();
+        }
+        if (QueueStop) Stop();
+        performing = false;
+    }
+}
+
+public sealed class CategorizedCraftingActionComponent<TCat, TActiveCat, TRecipe, TActive>(Dictionary<Item, int> stock)
+    : CraftingActionComponent<TRecipe, TActive>(stock)
+    where TCat : RecipeCategory
+    where TActiveCat : class, IActiveCraftingRecipeCategory
+    where TRecipe : class, ICategorizedRecipe<TCat>, INamespacedDataClass<TRecipe>
+    where TActive : class, IActiveCategorizedRecipe
+{
+    public Dictionary<TCat, TActiveCat> ActiveCategories { get; } = new();
+    public TActiveCat? SelectedCategory { get; private set; }
+    public void SelectCategory(TActiveCat category) => SelectedCategory = category;
+    public void SelectRecipe(TActive recipe) => SelectedRecipe = recipe;
+}
+
+public sealed class StaticGameCache
+{
+    public Dictionary<string, (object Recipe, DateTime LockUntil)> CraftCommitLocks { get; } = new();
+    public Dictionary<ActionComponent, Action> PendingCraftStops { get; } = new();
+    public Dictionary<Item, string> Arriving { get; } = new();
+    public bool IsArrivingFromOtherSkill(Item item, string? consumer) =>
+        Arriving.TryGetValue(item, out var producer) && producer != consumer;
+    public Dictionary<string, Item> TrickleInputBySkill { get; } = new(StringComparer.OrdinalIgnoreCase);
+}
+public sealed class AutoContext(Dictionary<Item, int> stock, bool keepOne)
+{
+    public StaticGameCache Cache { get; } = new();
+    public bool KeepOneInBank { get; } = keepOne;
+    public Dictionary<Item, int> Reserved { get; } = new();
+    public int GetSpendableItemCount(Item item) => Math.Max(0, GetUsableItemCount(item) - Reserved.GetValueOrDefault(item));
+    public int GetUsableItemCount(Item item) => Math.Max(0, stock.GetValueOrDefault(item) - (KeepOneInBank ? 1 : 0));
+    public HashSet<Item> Locked { get; } = new();
+    public bool IsBankItemLocked(Item item) => Locked.Contains(item);
+    public static bool IsEquipmentUpgradeIngredient(Item? item) => false;
+    public static bool IsEquipmentUpgradeTarget(Item? item) => false;
+    public long ReservedUpgradeGold => 0;
+    public bool AllowGearInputSpend => false;
+    public bool AllowRecipeInputSpend => false;
+    public Item? ActiveGearProjectItem => null;
+    public Item? AuthorizedTargetItem => null;
+    public int GetUpgradeEquipmentCount(Item? item) => item == null || IsBankItemLocked(item) ? 0 : Math.Max(0, stock.GetValueOrDefault(item) - Reserved.GetValueOrDefault(item));
+    public int GetUpgradeEquipmentCount(Item? item, Item? activeProject) => GetUpgradeEquipmentCount(item);
+    public int GetSpendableGearUpgradeMaterialCount(Item? item, Item? activeProject = null) => item == null ? 0 : GetSpendableItemCount(item);
+    public bool CanAfford(RecipeIngredients? ingredients) => ingredients == null ||
+        ingredients.Costs.All(cost => GetUsableItemCount(cost.Item) >= cost.Quantity);
+}
+public static class AutomationBudget
+{
+    public static void TrackAction(ActionComponent action, string skillId, long reserve, bool allowRecipeSpend = false, Item? gearProject = null, object? authorizedRecipe = null) {}
+}
+namespace Melvor2MultiSkill { public static class ModController { public static bool MultiSkillEnabled = true; } }
+public static class ModClock { public static DateTime UtcNow => DateTime.UtcNow; }
+public static class AutomationConfigStore
+{
+    public static bool Enabled = true;
+    public static bool AutomationRunning = true;
+    public static bool IsSkillEnabled(string id) => Enabled;
+    public static bool CanAutomate(string id) => Enabled;
+    public static bool IsNonCombatManual(string id) => !Enabled;
+}
+
+public static class CraftingTests
+{
+    // PRODUCTION_METHODS
+
+    private sealed class Scenario
+    {
+        public readonly Dictionary<Item, int> Stock = new();
+        public readonly Item Metal = new("metal");
+        public readonly AutoContext Context;
+        public readonly CategorizedCraftingActionComponent<RecipeCategory, ActiveCategory, Recipe, ActiveRecipe> Action;
+        private readonly RecipeCategory category = new();
+        public Scenario(int stock = 20, bool keepOne = true)
+        {
+            AutomationConfigStore.Enabled = true;
+            AutomationConfigStore.AutomationRunning = true;
+            Melvor2MultiSkill.ModController.MultiSkillEnabled = true;
+            Stock[Metal] = stock;
+            Context = new(Stock, keepOne);
+            Action = new(Stock);
+            Action.ActiveCategories[category] = new();
+        }
+        public ActiveRecipe Recipe(int steps = 3, int cost = 0, int undiscounted = 0, int extraCost = 0)
+        {
+            var ingredients = new List<ItemCost>();
+            if (Math.Max(undiscounted, cost) > 0) ingredients.Add(new(Metal, Math.Max(undiscounted, cost)));
+            if (extraCost > 0) ingredients.Add(new(Metal, extraCost));
+            var baseCost = new RecipeIngredients(ingredients.ToArray());
+            ActiveRecipe recipe = steps > 1
+                ? new ActiveArtisanRecipe(steps) { Ingredients = baseCost }
+                : new ActiveRecipe { Ingredients = baseCost };
+            if (cost > 0) recipe.Stats.ItemCost.Values.Add(new(new(Metal, cost)));
+            if (extraCost > 0) recipe.Stats.ItemCost.Values.Add(new(new(Metal, extraCost)));
+            return recipe;
+        }
+        public void Plan(ActiveRecipe target, bool force = true) => // PLAN_CALL
+        public void CheckRunning(ActiveRecipe target) => Require(Action.IsStarted && ReferenceEquals(Action.CreatingRecipe, target), "original recipe was interrupted or replaced");
+        public void PausePlanning() { // PAUSE_CALL
+        }
+    }
+
+    private static void Require(bool condition, string detail)
+    {
+        if (!condition) throw new InvalidOperationException(detail);
+    }
+
+    public static int Run()
+    {
+        int passed = 0, failed = 0;
+        void Check(string label, Action test)
+        {
+            try { test(); passed++; Console.WriteLine("PASS " + label); }
+            catch (Exception ex) { failed++; Console.WriteLine("FAIL " + label + " — " + ex.Message); }
+        }
+
+        Check("retarget during step one waits for all three steps", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe();
+            var next = s.Recipe();
+            s.Plan(first);
+            s.Plan(next);
+            s.CheckRunning(first);
+            s.Action.FinishStep();
+            s.Plan(next);
+            s.CheckRunning(first);
+            s.Action.FinishStep();
+            s.CheckRunning(first);
+            s.Action.FinishStep();
+            Require(s.Action.Products == 1 && !s.Action.IsStarted, "switch did not stop at the completed item");
+            s.Plan(next);
+            s.CheckRunning(next);
+        });
+        Check("retarget during the final step awards the item", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe(2);
+            s.Plan(first);
+            s.Action.FinishStep();
+            s.Plan(s.Recipe());
+            s.CheckRunning(first);
+            s.Action.FinishStep();
+            Require(s.Action.Products == 1 && !s.Action.IsStarted, "final step lost the product");
+        });
+        Check("skipped step still stops exactly at recipe completion", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe(2);
+            s.Plan(first);
+            s.Plan(s.Recipe());
+            s.CheckRunning(first);
+            s.Action.FinishStep(skip: true);
+            Require(s.Action.Products == 1 && !s.Action.IsStarted, "step skip missed the completion boundary");
+        });
+        Check("one-step recipe completes before a switch", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe(1);
+            s.Plan(first);
+            s.Plan(s.Recipe(1));
+            s.CheckRunning(first);
+            s.Action.FinishStep();
+            Require(s.Action.Products == 1 && !s.Action.IsStarted, "single step product lost");
+        });
+        Check("unaffordable next recipe leaves the funded one running", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe();
+            s.Plan(first);
+            s.Plan(s.Recipe(cost: 100));
+            s.CheckRunning(first);
+            s.Action.FinishStep();
+            s.Action.FinishStep();
+            s.Action.FinishStep();
+            s.CheckRunning(first);
+            Require(s.Action.Products == 1, "original recipe never completed");
+        });
+        Check("recipe reselected by the planner cancels the pending switch", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe(2);
+            s.Plan(first);
+            s.Action.FinishStep();
+            s.Plan(s.Recipe());
+            s.Plan(first);
+            s.Action.FinishStep();
+            s.CheckRunning(first);
+            Require(s.Action.Products == 1, "the current item did not finish");
+        });
+        Check("normal replanning honors the existing commit lock", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe(2);
+            s.Plan(first);
+            s.Plan(s.Recipe(), force: false);
+            s.Action.FinishStep();
+            s.Action.FinishStep();
+            s.CheckRunning(first);
+        });
+        Check("manual change cancels the old pending stop", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe(2);
+            var manual = s.Recipe(2);
+            s.Plan(first);
+            s.Plan(s.Recipe());
+            s.Action.SelectRecipe(manual);
+            s.Action.StartCreating();
+            Require(s.Context.Cache.PendingCraftStops.Count == 0, "old pending request survived manual change");
+            s.Action.FinishStep();
+            s.Action.FinishStep();
+            s.CheckRunning(manual);
+        });
+        Check("turning off skill automation leaves a running recipe alone", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe(2);
+            s.Plan(first);
+            s.Plan(s.Recipe());
+            AutomationConfigStore.Enabled = false;
+            s.Action.FinishStep();
+            s.Action.FinishStep();
+            s.CheckRunning(first);
+        });
+        Check("turning off Automation leaves a running recipe alone", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe(2);
+            s.Plan(first);
+            s.Plan(s.Recipe());
+            AutomationConfigStore.AutomationRunning = false;
+            Melvor2MultiSkill.ModController.MultiSkillEnabled = false;
+            s.Action.FinishStep();
+            s.Action.FinishStep();
+            s.CheckRunning(first);
+        });
+        Check("automation retargets at recipe completion with Multi off", () =>
+        {
+            var s = new Scenario();
+            var first = s.Recipe(2);
+            s.Plan(first);
+            s.Plan(s.Recipe());
+            Melvor2MultiSkill.ModController.MultiSkillEnabled = false;
+            s.Action.FinishStep();
+            s.CheckRunning(first);
+            s.Action.FinishStep();
+            Require(s.Action.Products == 1 && !s.Action.IsStarted, "independent automation did not complete the switch");
+        });
+        Check("discounted ingredients use the game's effective cost", () =>
+        {
+            var s = new Scenario(stock: 3);
+            var recipe = s.Recipe(steps: 1, cost: 2, undiscounted: 5);
+            s.Plan(recipe);
+            s.CheckRunning(recipe);
+            s.Action.FinishStep();
+            Require(s.Action.Products == 1 && s.Stock[s.Metal] == 1, "discounted craft did not preserve one item");
+        });
+        Check("combined ingredient costs preserve the last unit", () =>
+        {
+            var s = new Scenario(stock: 4);
+            s.Plan(s.Recipe(cost: 2, extraCost: 2));
+            Require(!s.Action.IsStarted, "started a craft that would use the last unit");
+        });
+        Check("with Keep 1 off, exact stock can pay for crafting", () =>
+        {
+            var s = new Scenario(stock: 4, keepOne: false);
+            var recipe = s.Recipe(steps: 1, cost: 4);
+            s.Plan(recipe);
+            s.CheckRunning(recipe);
+            s.Action.FinishStep();
+            Require(s.Action.Products == 1 && s.Stock[s.Metal] == 0, "exact-stock craft failed");
+        });
+        Check("running recipe stops if continuing would spend the reserve", () =>
+        {
+            var s = new Scenario(stock: 6);
+            var recipe = s.Recipe(cost: 2);
+            s.Plan(recipe);
+            s.Action.FinishStep();
+            s.Stock[s.Metal] = 2;
+            s.Plan(recipe);
+            Require(!s.Action.IsStarted && s.Stock[s.Metal] == 2, "Keep 1 did not protect the reserve");
+        });
+        Check("no replacement target cancels a stale scheduled stop", () =>
+        {
+            var s = new Scenario();
+            var recipe = s.Recipe();
+            s.Plan(recipe);
+            s.Plan(s.Recipe());
+            s.PausePlanning();
+            for (int i = 0; i < 3; i++) s.Action.FinishStep();
+            s.CheckRunning(recipe);
+        });
+
+        Check("training switches to an affordable recipe while focused materials are held", () =>
+        {
+            var s = new Scenario(stock: 10);
+            s.Context.Reserved[s.Metal] = 7;
+            var costly = s.Recipe(steps: 1, cost: 3);
+            var fallback = s.Recipe(steps: 1, cost: 2);
+            s.Plan(costly);
+            Require(!s.Action.IsStarted, "training used upgrade materials");
+            s.Plan(fallback);
+            s.CheckRunning(fallback);
+            s.Action.FinishStep();
+            Require(s.Stock[s.Metal] == 8 && s.Action.Products == 1, "fallback did not finish while leaving the hold and Keep 1");
+        });
+        Check("a locked ingredient is never spent by crafting automation", () =>
+        {
+            var s = new Scenario();
+            var recipe = s.Recipe(cost: 2);
+            s.Context.Locked.Add(s.Metal);
+            s.Plan(recipe);
+            Require(!s.Action.IsStarted, "automation accepted a locked ingredient");
+        });
+        Check("an input another skill delivers one at a time is crafted as it arrives, without waiting", () =>
+        {
+            // Keep 1 in bank: stock 2 leaves 1 spendable, enough for one craft while Woodcutting delivers.
+            var s = new Scenario(stock: 2);
+            var recipe = s.Recipe(1, cost: 1);
+            s.Context.Cache.Arriving[s.Metal] = "MelvorBase:Woodcutting";
+            s.Action.SelectRecipe(recipe);
+            s.Plan(recipe);
+            s.CheckRunning(recipe);
+            Require(s.Context.Cache.TrickleInputBySkill.ContainsKey("MelvorBase:Crafting"), "trickling input not noted for the status line");
+        });
+        Check("a trickling input that has run out is noted for the status line", () =>
+        {
+            var s = new Scenario(stock: 1);
+            var recipe = s.Recipe(1, cost: 1);
+            s.Context.Cache.Arriving[s.Metal] = "MelvorBase:Woodcutting";
+            s.Action.SelectRecipe(recipe);
+            s.Plan(recipe);
+            Require(!s.Action.IsStarted, "started without the input");
+            Require(s.Context.Cache.TrickleInputBySkill.ContainsKey("MelvorBase:Crafting"), "waiting on a trickling input not noted");
+        });
+        Check("a running recipe keeps going on a trickle of input until it runs out", () =>
+        {
+            var s = new Scenario(stock: 7);
+            var recipe = s.Recipe(1, cost: 1);
+            s.Plan(recipe);
+            s.CheckRunning(recipe);
+            s.Context.Cache.Arriving[s.Metal] = "MelvorBase:Woodcutting";
+            s.Stock[s.Metal] = 3;
+            s.Plan(recipe);
+            s.CheckRunning(recipe);
+        });
+        Check("stock that is not arriving from another skill is used and not marked as a trickle", () =>
+        {
+            var s = new Scenario(stock: 3);
+            var recipe = s.Recipe(1, cost: 1);
+            s.Plan(recipe);
+            s.CheckRunning(recipe);
+            Require(s.Context.Cache.TrickleInputBySkill.Count == 0, "bank stock marked as a trickle");
+        });
+        Console.WriteLine($"TOTAL {passed}/{passed + failed} passed");
+        return failed;
+    }
+}

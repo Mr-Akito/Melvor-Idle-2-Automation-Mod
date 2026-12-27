@@ -1,0 +1,14 @@
+build/
+.godot/
+**/__pycache__/
+**/*.tmp
+**/*.bak
+Melvor2Mods/
+fonts/
+*.png
+*.mp4
+!docs/media/*.png
+!docs/media/*.mp4
+*.zip
+*.log
+*.pdb

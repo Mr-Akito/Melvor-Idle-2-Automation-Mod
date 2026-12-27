@@ -1,0 +1,18 @@
+THIRD-PARTY NOTICES
+===================
+
+This software bundles or embeds the following third-party components under their respective open-source licenses.
+
+1. Lib.Harmony (0Harmony.dll v2.4.3)
+   License: MIT License
+   Copyright (c) 2017 Andreas Pardeike
+   Full license text: deps/Harmony-LICENSE.txt
+
+2. Geist Mono Font (embedded resource assets/GeistMono.ttf)
+   License: SIL Open Font License 1.1
+   Full license text: assets/GeistMono-OFL.txt
+
+3. Handwritten Symbols Font (embedded fallback glyphs assets/HandwrittenSymbols.ttf)
+   Derived subset of Shantell Sans
+   License: SIL Open Font License 1.1
+   Full license text: assets/HandwrittenSymbols-OFL.txt
